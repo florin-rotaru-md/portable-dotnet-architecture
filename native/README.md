@@ -233,9 +233,12 @@ The window. The applications are stopped from step 1 to step 7:
 4. Upgrade with `pg_upgradecluster -v NEW -m upgrade OLD main`. Copy mode leaves the old data
    directory untouched. The new cluster takes 5432 and the old one moves to 5433 and stays down.
    The `analyze` hook in `/etc/postgresql-common/pg_upgradecluster.d` rebuilds planner statistics.
-   Write `manual` into `/etc/postgresql/OLD/main/start.conf`: if the old cluster started at boot,
-   it would archive into the same WAL spool.
-5. In each database, run `ALTER EXTENSION … UPDATE` for every extension. Since PostgreSQL 19,
+   The new `conf.d` stays empty, so the new cluster runs without tuning and WAL archiving until
+   step 6. Write `manual` into `/etc/postgresql/OLD/main/start.conf`: if the old cluster started at
+   boot, it would archive into the same WAL spool.
+5. In each database, including `template1`, run `SELECT postgis_extensions_upgrade()`. Until then,
+   `postgis_full_version()` reports that the procedures need an upgrade for the new major. Then run
+   `ALTER EXTENSION … UPDATE` for every other extension. Since PostgreSQL 19,
    `pg_trgm` and text search classify characters with the database's locale provider. A database
    whose provider is not libc (`pg_database.datlocprovider` other than `c`) needs its `pg_trgm`
    and text-search indexes rebuilt (`REINDEX`). This cluster's databases all use libc.
