@@ -8,12 +8,12 @@ health_interval_seconds: 4
 # Global defaults used for all apps unless overridden per-app in applications[].
 
 # ── Postgres (runs as a Docker container on the same host) ─────────────────────
-# Minor upgrades: the tag pins major.postgis (18-3.6) and the compose task uses
-# pull: always, so every playbook run re-pulls the latest 18.x patch and
+# Minor upgrades: the tag pins major.postgis (19-3.7) and the compose task uses
+# pull: always, so every playbook run re-pulls the latest 19.x patch and
 # recreates the container if it changed. There is no unattended path here by
 # design — auto-recreating a database container without an operator watching is
 # not worth the risk. Majors are a deliberate act: new tag + dump/restore.
-postgres_image:     "postgis/postgis:18-3.6"
+postgres_image:     "postgis/postgis:19-3.7"
 postgres_host:      postgres          # Docker service name / internal DNS
 postgres_user:      appuser
 # postgres_password and postgres_root_password come from vault.yml

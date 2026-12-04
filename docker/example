@@ -127,8 +127,8 @@ health_interval_seconds: 4
 
 # ── Postgres (runs as a Docker container on the same host) ─────────────────────
 # Minors: the tag pins major.postgis; every playbook run re-pulls the latest
-# 18.x patch (pull: always). Majors are deliberate: new tag + dump/restore.
-postgres_image:     "postgis/postgis:18-3.6"
+# 19.x patch (pull: always). Majors are deliberate: new tag + dump/restore.
+postgres_image:     "postgis/postgis:19-3.7"
 postgres_host:      postgres          # Docker service name / internal DNS
 postgres_user:      postgres
 # postgres_password and postgres_root_password come from vault.yml

@@ -97,13 +97,13 @@ dotnet_version: "10.0"
 use_headless_browser: true
 
 # ── Postgres ───────────────────────────────────────────────────────────────────
-postgres_version: "18"
+postgres_version: "19"
 postgis_major_version: "3"
 postgres_user:    myapp
 backup_retention_days: 7
 # postgres_password comes from vault.yml
 
-# Automatic MINOR upgrades (e.g. 18.1 -> 18.2, the quarterly security fixes):
+# Automatic MINOR upgrades (e.g. 19.1 -> 19.2, the quarterly security fixes):
 # the role installs with state: latest AND configures unattended-upgrades with
 # the PGDG origin, so minors land within ~24h without a playbook run. A MAJOR
 # can never arrive automatically — the package name embeds the major version,

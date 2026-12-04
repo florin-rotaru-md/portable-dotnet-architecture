@@ -170,7 +170,7 @@ procedure, including the two-channel split between infrastructure and applicatio
 | Variable                | Description                                             |
 |-------------------------|---------------------------------------------------------|
 | `applications`          | List of app definitions (see below)                     |
-| `postgres_image`        | Full Postgres image (default `postgis/postgis:18-3.6`)  |
+| `postgres_image`        | Full Postgres image (default `postgis/postgis:19-3.7`)  |
 | `postgres_max_connections` | Server connection ceiling (example 400: every deployment's own pools summed, plus the largest single one again for the length of a deploy) |
 | `backup_retention_days` | Days to keep nightly dumps (default 7)                  |
 | `use_cloudflared`       | `true` to install Cloudflare Tunnel                     |

@@ -171,12 +171,12 @@ apps_root:    /opt/apps
 dotnet_version: "10.0"
 
 # ── Postgres ───────────────────────────────────────────────────────────────────
-postgres_version: "18"
+postgres_version: "19"
 postgis_major_version: "3"
 postgres_user:    postgres
 backup_retention_days: 7
 
-# Minor releases (18.1 -> 18.2) install automatically via unattended-upgrades
+# Minor releases (19.1 -> 19.2) install automatically via unattended-upgrades
 # with the PGDG origin; majors always require a deliberate postgres_version bump.
 postgres_auto_minor_upgrades: true
 

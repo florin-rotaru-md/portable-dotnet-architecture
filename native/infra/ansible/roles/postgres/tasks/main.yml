@@ -285,7 +285,11 @@
       - "ALTER ROLE {{ postgres_user }} WITH LOGIN CREATEDB PASSWORD '{{ postgres_password }}'"
   no_log: true
 
-- name: Enable postgis extension on template1 (inherited by new databases)
+# template1 is what CREATE DATABASE copies, so every database created afterwards starts with these.
+# Databases that already exist are not touched: adding an extension here does not reach them.
+# btree_gist: equality on plain columns inside an exclusion constraint, e.g. no two firm blocks
+# of one unit on the same night (platform/docs/stai/OPERATIONS.md#postgresql-extensions).
+- name: Enable the template extensions on template1 (inherited by new databases)
   command:
     argv:
       - runuser
@@ -296,7 +300,10 @@
       - -d
       - template1
       - -c
-      - CREATE EXTENSION IF NOT EXISTS postgis
+      - "CREATE EXTENSION IF NOT EXISTS {{ item }}"
+  loop:
+    - postgis
+    - btree_gist
   changed_when: false
 
 - name: Prepare dedicated backup disk (optional)

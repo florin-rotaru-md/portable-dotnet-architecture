@@ -69,7 +69,8 @@ or positions and look the definition up in a task variable. Role tasks that stil
 output of a failed or verbose run as a credential, and keep new loops off the definitions.
 Application code release and host configuration apply are different operations. Pulling this repository
 alone updates neither installed templates nor services. App migrations create/update application
-schemas; Ansible installs/tunes PostgreSQL and makes PostGIS available to new spatial databases.
+schemas; Ansible installs/tunes PostgreSQL and creates `postgis` and `btree_gist` in `template1`,
+so every new database starts with both.
 
 ## Runtime contract
 
@@ -203,6 +204,58 @@ Alternatives that were not chosen:
 - `manage_etc_hosts: false` in a custom Proxmox user-data (`qm set --cicustom`). It is a host-side
   change, lost when the cloud-init drive is regenerated.
 - The block in `/etc/cloud/templates/hosts.debian.tmpl`. That keeps a second copy of the list.
+
+## PostgreSQL major upgrade
+
+`postgres_version` is the major the role installs and configures. The role never moves data
+between majors: a new major is installed in place with `pg_upgradecluster`, and then the role is
+reapplied with the new number. Examples below use `OLD=18`, `NEW=19` and VM 1022.
+
+Before the window:
+
+- The integration harness pins the new major
+  ([`PostgresTestContainer.Image`](../../platform/Platform/tests/Platform.Testing/Databases/PostgresTestContainer.cs))
+  and the container gate passes on it.
+- Every extension in every database is at its installed library version. `pg_upgrade` copies the
+  catalog unchanged, and the new major's PostGIS package must match the old library version
+  (`ALTER EXTENSION postgis UPDATE` in each database, `pg_available_extensions` to compare).
+- The target's release notes (*Migration to Version NEW*) list nothing this cluster uses.
+- `pvesr status` on the owning node shows the VM's replication without failures.
+
+The window. The applications are stopped from step 1 to step 7:
+
+1. On the app VM, stop the serving slot of `api.waa.ro`, `api.waa.events`, `api.educa.ro`, then
+   `fiscal` (`systemctl stop "$app-$(cat /opt/apps/$app/runtime/active-slot)"`).
+2. On the database VM, install `postgresql-NEW` and `postgresql-NEW-postgis-3`. The package
+   creates an empty `NEW/main` on 5433. Drop it: `pg_dropcluster --stop NEW main`.
+3. Stop the old cluster with `pg_ctlcluster OLD main stop`, so the snapshot is consistent. On the
+   node that owns the VM, take the snapshot: `qm snapshot 1022 pre-pgNEW`.
+4. Upgrade with `pg_upgradecluster -v NEW -m upgrade OLD main`. Copy mode leaves the old data
+   directory untouched. The new cluster takes 5432 and the old one moves to 5433 and stays down.
+   The `analyze` hook in `/etc/postgresql-common/pg_upgradecluster.d` rebuilds planner statistics.
+   Write `manual` into `/etc/postgresql/OLD/main/start.conf`: if the old cluster started at boot,
+   it would archive into the same WAL spool.
+5. In each database, run `ALTER EXTENSION … UPDATE` for every extension. Since PostgreSQL 19,
+   `pg_trgm` and text search classify characters with the database's locale provider. A database
+   whose provider is not libc (`pg_database.datlocprovider` other than `c`) needs its `pg_trgm`
+   and text-search indexes rebuilt (`REINDEX`). This cluster's databases all use libc.
+6. On control, set `postgres_version: "NEW"` in `~/app-inventory/group_vars/all/main.yml` and in
+   the workstation recipe. Then run `bootstrap.yml --check --limit postgres --tags postgres`,
+   then the same command without `--check`. That run takes over the new cluster's `pg_hba.conf`,
+   tuning, archiving and the `pg_verifybackup` path.
+7. Start `fiscal` first, then the other slots. Check the readiness of each, as in
+   [release](../../platform/docs/OPERATIONS.md#release).
+8. Restart the backup chain. WAL from the old cluster cannot replay onto the new one, so until a
+   new base backup exists, point-in-time recovery stops at the upgrade. On the VM run
+   `sudo -u postgres sh -c 'cd / && exec /opt/postgres/scripts/pg-basebackup.sh'`, and on the owning
+   node run `pg-offsite --now`. Check the result as
+   [Recovery](../proxmox-lab/RECOVERY.md#backup-provisioning-and-rebuild) describes, steps 3 and 4.
+
+Rollback, until the cleanup below: stop the applications and run `qm rollback 1022 pre-pgNEW` on the
+owning node. That loses every write since step 3. Then set the inventory back to the old version.
+
+Cleanup, after acceptance: `pg_dropcluster OLD main`, `apt purge 'postgresql-OLD*'` and
+`qm delsnapshot 1022 pre-pgNEW`.
 
 ## Tunnel and logs
 
