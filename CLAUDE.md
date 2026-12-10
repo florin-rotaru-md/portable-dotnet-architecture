@@ -16,5 +16,8 @@ the sibling `ui` repository (`waa-src`, `educa-src`, `ticketing-src`).
   archiving or backup behavior active. Recovery acceptance is in [Recovery](proxmox-lab/RECOVERY.md).
 - Use workspace-qualified source citations, for example `platform/docs/ARCHITECTURE.md#storage`
   or `ui/waa-src/cloudflare/README.md#public-media`. Use relative Markdown links in documents.
+- A worktree or any other copy of a repository goes in `D:/git/wt-<name>/` and nowhere else in the
+  workspace; inside it each repository keeps its folder name. Remove it when the work ends. See
+  [working copies](../platform/docs/OPERATIONS.md#working-copies).
 - Keep current procedures and constraints. Consolidate obsolete plans and update their source refs;
   do not add a second history or status tracker.
