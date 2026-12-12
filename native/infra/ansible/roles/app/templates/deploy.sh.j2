@@ -334,11 +334,16 @@ else
   # 60 MB with the RID). The RID follows the host's architecture, rendered at playbook time, so an
   # arm64 host gets its own libSkiaSharp.so rather than the x64 one. The unit still runs
   # `dotnet <App>.dll` (app-slot.service.j2); the apphost the publish also emits is unused.
+  # Close FD 9 (`9>&-`) and disable persistent build servers: bash does not set FD_CLOEXEC on
+  # `exec 9>`, so MSBuild/VBCSCompiler background daemons spawned by `dotnet publish` otherwise
+  # inherit the flock descriptor and hold deploy.lock for 10–15 minutes after deploy.sh exits,
+  # blocking a second deploy (and keeping idle compiler daemons resident on the app host).
   dotnet publish "$BUILD_DIR/$PROJECT_PATH" \
     -c Release \
     -r {{ 'linux-arm64' if ansible_facts['architecture'] in ['aarch64', 'arm64'] else 'linux-x64' }} \
     --self-contained false \
-    -o "$SLOT_DIR/"
+    --disable-build-servers \
+    -o "$SLOT_DIR/" 9>&-
 
   # The commit this slot runs, kept beside the build it names so that a configuration change
   # carries it along with the copy.
