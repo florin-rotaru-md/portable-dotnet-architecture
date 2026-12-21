@@ -24,8 +24,8 @@ the sibling `ui` repository (`waa-src`, `educa-src`, `ticketing-src`).
 
 ## General rules
 
-These rules are the same in `platform`, `ui`, `portable-dotnet-architecture`, `educa-bank-tools`
-and the user-level `~/.claude/CLAUDE.md`; change the five together.
+These rules are the same in `platform`, `ui`, `portable-dotnet-architecture` and
+`educa-bank-tools`; change the four together.
 
 ### Preferences
 
