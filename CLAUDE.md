@@ -21,3 +21,17 @@ the sibling `ui` repository (`waa-src`, `educa-src`, `ticketing-src`).
   [working copies](../platform/docs/OPERATIONS.md#working-copies).
 - Keep current procedures and constraints. Consolidate obsolete plans and update their source refs;
   do not add a second history or status tracker.
+
+## Verification gates
+
+To save tokens and time, plan verification gates (build, lint, typecheck, tests) strategically
+instead of running them after every small edit:
+- Batch cohesive edits into a complete logical unit before running a gate.
+- Use fast, scoped checks mid-task only when feedback is genuinely needed; reserve full/heavy
+  gates for clear milestones and final verification.
+- On failure, fix all reported errors in one pass before re-running.
+- Avoid redundant gate runs when nothing relevant changed, and state upfront in your plan when
+  each gate will run.
+
+This section is the same in `platform`, `ui`, `portable-dotnet-architecture` and
+`educa-bank-tools`; change the four together.
