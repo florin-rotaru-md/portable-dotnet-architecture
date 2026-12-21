@@ -131,6 +131,7 @@ Script reports and PVE native notifications are separate paths; verify receipt f
 | Missing morning report | Installed cron, PATH, required binary, ingest config and transport |
 | Monitor fails `storage` on `<name>@<node> unavailable` | `pvesm status`: an inactive storage, often an installer default whose backing volume was removed (`local-lvm` without `pve/data`). Confirm no guest, job or replication names it (`grep -rl <name> /etc/pve`), then `pvesm remove <name>`; it edits `storage.cfg` only |
 | Backup check fails | [Coverage and recovery](RECOVERY.md); never suppress merely because replication is green |
+| PostgreSQL log says `database system was not properly shut down` | The guest stopped without its shutdown: read VM 1022's tasks in `/var/log/pve/tasks/index` on both nodes (`hastart` or `qmstart` with no shutdown before it). Recovery replays the WAL, but PostgreSQL discards its activity counters and autovacuum forgets what was pending: run `sudo -u postgres vacuumdb --all --analyze` on the database VM |
 
 ## Recurring work
 

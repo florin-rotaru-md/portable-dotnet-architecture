@@ -248,7 +248,10 @@ The window. The applications are stopped from step 1 to step 7:
    tuning, archiving and the `pg_verifybackup` path.
 7. Start `fiscal` first, then the other slots. Check the readiness of each, as in
    [release](../../platform/docs/OPERATIONS.md#release).
-8. Restart the backup chain. WAL from the old cluster cannot replay onto the new one, so until a
+8. On the database VM run `sudo -u postgres vacuumdb --all --analyze`. The new cluster starts with
+   empty activity counters, so autovacuum does not know what the old one had pending. The pass
+   blocks neither reads nor writes.
+9. Restart the backup chain. WAL from the old cluster cannot replay onto the new one, so until a
    new base backup exists, point-in-time recovery stops at the upgrade. On the VM run
    `sudo -u postgres sh -c 'cd / && exec /opt/postgres/scripts/pg-basebackup.sh'`, and on the owning
    node run `pg-offsite --now`. Check the result as
