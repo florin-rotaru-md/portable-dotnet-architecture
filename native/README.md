@@ -269,6 +269,11 @@ cloudflared runs with automatic update disabled. A reviewed version change plus 
 the connector; assess the interruption and verify externally afterwards. No incoming Internet port
 is needed when all public ingress uses the tunnel.
 
+Every site writes one Nginx access log, `/var/log/nginx/access.log`, in the `path_only` format of the
+nginx role: the path of a request, never its query or its referrer, since a query can hold a
+credential. The error log and the tunnel's journal are not covered: a request that could not reach
+its slot, or a tunnel that could not reach Nginx, is written there with its whole address.
+
 Loki/Grafana default to loopback. With dedicated monitoring, bind Loki to the intended interface and
 allow ingress only from the app hosts. Alloy reads application log files and pushes to the configured
 endpoint; verify received logs rather than only active services. Persistent data lives under

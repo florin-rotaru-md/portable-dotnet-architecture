@@ -10,6 +10,16 @@
     path:  /etc/nginx/sites-enabled/default
     state: absent
 
+# Before the sites, which name the format it defines.
+- name: Render the access log format
+  template:
+    src:  access-log.conf.j2
+    dest: /etc/nginx/conf.d/00-access-log.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: reload nginx
+
 - name: Render Nginx configs for native app instances
   include_tasks: nginx_instance.yml
   loop: "{{ native_apps }}"

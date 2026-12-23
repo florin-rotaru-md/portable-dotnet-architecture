@@ -1,0 +1,7 @@
+# What every app's access log says about a request: its path, never its query. A query can hold a
+# credential, such as the token of a message's delivery receipt
+# (platform/docs/OPERATIONS.md#messaging-providers-and-routes), and this file is kept for 14 days.
+# The referrer is left out for the same reason. The file's name sorts before the sites', which use it.
+log_format path_only '$remote_addr - $remote_user [$time_local] '
+                     '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                     '"$http_user_agent"';
