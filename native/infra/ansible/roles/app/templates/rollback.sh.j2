@@ -29,7 +29,17 @@ CURRENT_SERVICE="${APP_NAME}-${CURRENT_SLOT}"
 PREVIOUS_SERVICE="${APP_NAME}-${PREVIOUS_SLOT}"
 PREVIOUS_PORT="$(cat "$RUNTIME_DIR/port-$PREVIOUS_SLOT")"
 
-echo "Rolling back: $CURRENT_SLOT → $PREVIOUS_SLOT"
+release_of() {
+  cat "$APP_ROOT/slots/$1/release-commit" 2>/dev/null || echo "unknown"
+}
+CURRENT_RELEASE="$(release_of "$CURRENT_SLOT")"
+PREVIOUS_RELEASE="$(release_of "$PREVIOUS_SLOT")"
+
+echo "Rolling back: $CURRENT_SLOT ($CURRENT_RELEASE) → $PREVIOUS_SLOT ($PREVIOUS_RELEASE)"
+if [ "$CURRENT_RELEASE" = "$PREVIOUS_RELEASE" ]; then
+  # A configuration change filled both slots with the live build (deploy.sh --config-only).
+  echo "Note: both slots hold that release. This returns to its previous configuration, not to an older build."
+fi
 
 # Until Nginx moves, giving up leaves the host as it was found: a slot this run started is stopped.
 STARTED_HERE=false
