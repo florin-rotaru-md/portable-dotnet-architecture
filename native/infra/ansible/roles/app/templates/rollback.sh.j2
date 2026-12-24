@@ -1,35 +1,68 @@
 #!/usr/bin/env bash
-# rollback.sh — Instantly switch Nginx back to the previous slot.
-# Does NOT restart the old service (it should still be running).
-# If the old service was already stopped, start it first.
+# rollback.sh — put the previous slot back in service, alone.
+# Starts that slot if it is stopped, moves Nginx once it answers the health check, makes it the slot
+# that starts at boot, then drains and stops the slot it replaces. Left running, that one goes on
+# with its background jobs on the same database, beside those of the build now serving.
 set -euo pipefail
 
 APP_NAME="{{ app_name }}"
 APP_ROOT="{{ apps_root }}/$APP_NAME"
 SCRIPTS_DIR="$APP_ROOT/scripts"
 RUNTIME_DIR="$APP_ROOT/runtime"
+DRAIN_SECONDS="{{ drain_seconds }}"
+HEALTH_PATH="{{ app_health_path }}"
+
+# The lock deploy.sh holds: one that is still draining would stop the very slot this puts back.
+exec 9> "$RUNTIME_DIR/deploy.lock"
+if ! flock -n 9; then
+  echo "Error: deploy.sh is running for $APP_NAME. Run this again once it has ended." >&2
+  exit 1
+fi
 
 CURRENT_SLOT="$("$SCRIPTS_DIR/current-slot.sh")"
 if [ "$CURRENT_SLOT" = "blue" ]; then
   PREVIOUS_SLOT="green"
-  PREVIOUS_SERVICE="${APP_NAME}-green"
 else
   PREVIOUS_SLOT="blue"
-  PREVIOUS_SERVICE="${APP_NAME}-blue"
+fi
+CURRENT_SERVICE="${APP_NAME}-${CURRENT_SLOT}"
+PREVIOUS_SERVICE="${APP_NAME}-${PREVIOUS_SLOT}"
+PREVIOUS_PORT="$(cat "$RUNTIME_DIR/port-$PREVIOUS_SLOT")"
+
+release_of() {
+  cat "$APP_ROOT/slots/$1/release-commit" 2>/dev/null || echo "unknown"
+}
+CURRENT_RELEASE="$(release_of "$CURRENT_SLOT")"
+PREVIOUS_RELEASE="$(release_of "$PREVIOUS_SLOT")"
+
+echo "Rolling back: $CURRENT_SLOT ($CURRENT_RELEASE) → $PREVIOUS_SLOT ($PREVIOUS_RELEASE)"
+if [ "$CURRENT_RELEASE" = "$PREVIOUS_RELEASE" ]; then
+  # A configuration change filled both slots with the live build (deploy.sh --config-only).
+  echo "Note: both slots hold that release. This returns to its previous configuration, not to an older build."
 fi
 
-echo "Rolling back: $CURRENT_SLOT → $PREVIOUS_SLOT"
+# Until Nginx moves, giving up leaves the host as it was found: a slot this run started is stopped.
+STARTED_HERE=false
+give_up() {
+  echo "Error: $1 Nginx still serves $CURRENT_SLOT." >&2
+  if [ "$STARTED_HERE" = true ]; then
+    sudo systemctl stop "$PREVIOUS_SERVICE" || true
+  fi
+  exit 1
+}
+trap 'give_up "interrupted."' INT TERM
 
-# Ensure the previous slot is running
 if ! systemctl is-active --quiet "$PREVIOUS_SERVICE"; then
   echo "Starting $PREVIOUS_SERVICE..."
-  sudo systemctl start "$PREVIOUS_SERVICE"
-  "$SCRIPTS_DIR/health-check.sh" \
-    "http://127.0.0.1:$(cat "$RUNTIME_DIR/port-$PREVIOUS_SLOT" 2>/dev/null || echo 0)" \
-    "{{ app_health_max_attempts }}" \
-    "{{ app_health_interval_seconds }}" \
-    "{{ app_health_path }}" || true
+  STARTED_HERE=true
+  sudo systemctl start "$PREVIOUS_SERVICE" || give_up "$PREVIOUS_SERVICE did not start."
 fi
+
+"$SCRIPTS_DIR/health-check.sh" "http://127.0.0.1:${PREVIOUS_PORT}" \
+  "{{ app_health_max_attempts }}" "{{ app_health_interval_seconds }}" "$HEALTH_PATH" \
+  || give_up "$PREVIOUS_SERVICE never answered $HEALTH_PATH on port $PREVIOUS_PORT."
+
+trap - INT TERM
 
 "$SCRIPTS_DIR/switch-nginx.sh" "$PREVIOUS_SLOT"
 
@@ -41,4 +74,13 @@ rm -f "$RUNTIME_DIR/config-live.sha256"
 printf '%s | rollback | slot=%s\n' "$(date -Iseconds)" "$PREVIOUS_SLOT" \
   >> "$RUNTIME_DIR/deploy-history.log"
 
-echo "✓ Rollback complete — $PREVIOUS_SLOT is live"
+# As deploy.sh leaves it: one slot enabled, the serving one, and never a moment without it.
+sudo systemctl enable "$PREVIOUS_SERVICE" \
+  || echo "Warning: $PREVIOUS_SERVICE serves but is not enabled; a reboot would not start it." >&2
+
+echo "Draining $CURRENT_SLOT (${DRAIN_SECONDS}s)..."
+sleep "$DRAIN_SECONDS"
+sudo systemctl stop "$CURRENT_SERVICE"
+sudo systemctl disable "$CURRENT_SERVICE"
+
+echo "✓ Rollback complete — $PREVIOUS_SLOT is live, $CURRENT_SLOT is stopped"
