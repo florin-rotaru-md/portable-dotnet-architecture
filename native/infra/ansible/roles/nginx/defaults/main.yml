@@ -1,0 +1,24 @@
+---
+# The paths whose next segment is a credential: whoever has the address has what it opens, so the
+# access log writes that segment as `***` (templates/access-log.conf.j2). One list for each product, as
+# its own logs mask it: `WaaCapabilityPaths` and `EducaCapabilityPaths` in platform/Apps. A route that
+# carries a credential joins its product's list there and here; a prefix no app serves masks nothing,
+# so it is added here first.
+#
+# A prefix starts with a slash and does not end with one, and is letters, digits, hyphens and
+# underscores between slashes; bootstrap refuses any other. One may continue another: the longer wins.
+nginx_capability_path_prefixes:
+  waa:
+    - /api/checkin
+    - /api/vouchers
+    - /api/account/gift-vouchers
+    - /api/admin/payments/gift-vouchers
+    - /api/partner-calendar
+  educa:
+    - /api/prospects/invitations
+    - /api/calendars
+    - /api/cohort-intakes
+    - /api/company-lists
+    - /api/nominations
+    - /api/certificate-verifications
+    - /api/inspections

@@ -2,6 +2,20 @@
 # credential, such as the token of a message's delivery receipt
 # (platform/docs/OPERATIONS.md#messaging-providers-and-routes), and this file is kept for 14 days.
 # The referrer is left out for the same reason. The file's name sorts before the sites', which use it.
+#
+# A path can hold a credential too, where the reader of an address sends no header: a calendar, a
+# link opened from a message. The segment after each prefix of `nginx_capability_path_prefixes`
+# (roles/nginx/defaults/main.yml) is written as `***`, and what follows it stays, since it names the
+# action. Nginx compares the path it has already decoded and whose repeated slashes it has made one,
+# so another spelling of an address is masked as well; the case is ignored, as the apps' routes ignore
+# it. The first expression that matches decides, so a prefix that continues another is written first.
+map $uri $logged_path {
+    default $uri;
+{% for prefix in nginx_capability_path_prefixes.values() | flatten | unique | sort(reverse=true) %}
+    "~*(?s)^(?<capability_prefix>{{ prefix }})/[^/]+(?<capability_rest>.*)" "$capability_prefix/***$capability_rest";
+{% endfor %}
+}
+
 log_format path_only '$remote_addr - $remote_user [$time_local] '
-                     '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                     '"$request_method $logged_path $server_protocol" $status $body_bytes_sent '
                      '"$http_user_agent"';

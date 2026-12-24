@@ -271,8 +271,15 @@ is needed when all public ingress uses the tunnel.
 
 Every site writes one Nginx access log, `/var/log/nginx/access.log`, in the `path_only` format of the
 nginx role: the path of a request, never its query or its referrer, since a query can hold a
-credential. The error log and the tunnel's journal are not covered: a request that could not reach
-its slot, or a tunnel that could not reach Nginx, is written there with its whole address.
+credential. A path can hold one too, so the segment after each prefix of
+`nginx_capability_path_prefixes` (the role's defaults, one list for each product) is written as
+`***`. A route that carries a credential in its path joins that list before the app serves it. The
+error log and the tunnel's journal are not covered: a request that could not reach its slot, or a
+tunnel that could not reach Nginx, is written there with its whole address.
+
+A change of the format or of the lists is applied with `bootstrap.yml --limit app --tags nginx`, first
+with `--check --diff`: it renders `/etc/nginx/conf.d/00-access-log.conf`, runs `nginx -t` and reloads
+Nginx, without a restart. Lines already written keep what they have until `logrotate` drops them.
 
 Loki/Grafana default to loopback. With dedicated monitoring, bind Loki to the intended interface and
 allow ingress only from the app hosts. Alloy reads application log files and pushes to the configured
