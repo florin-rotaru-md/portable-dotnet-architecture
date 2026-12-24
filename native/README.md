@@ -109,7 +109,8 @@ On the app VM, later deploys can use `sudo -u devops /opt/apps/<app>/scripts/dep
 `rollback.sh` switches to the other slot as it was last started: the previous build after a deploy,
 the same build under its previous override after a configuration change. It does not undo schema
 changes, and it clears the fingerprint, so the next run of the app role applies the inventory's
-configuration again. Use
+configuration again. It moves the traffic only once that slot answers the health check, then drains
+and stops the slot it replaces and leaves the serving one alone enabled at boot. Use
 the [release and rollback acceptance checks](../../platform/docs/OPERATIONS.md#release).
 
 ### Repository access
