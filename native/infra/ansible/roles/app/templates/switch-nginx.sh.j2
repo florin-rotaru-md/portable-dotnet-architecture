@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # switch-nginx.sh <blue|green>
+# Points Nginx at the slot, or leaves it and its file as they were and exits with 1.
 set -euo pipefail
 
 APP_NAME="{{ app_name }}"
@@ -12,9 +13,22 @@ case "$TARGET_SLOT" in
   *)     echo "Unknown slot: $TARGET_SLOT" >&2; exit 1 ;;
 esac
 
-sudo cp "$SRC" "/etc/nginx/conf.d/${APP_NAME}-upstream-active.conf"
-sudo nginx -t
-sudo systemctl reload nginx
+ACTIVE_CONF="/etc/nginx/conf.d/${APP_NAME}-upstream-active.conf"
+KEPT_CONF="$APP_ROOT/runtime/upstream-before-switch.conf"
+
+cp "$ACTIVE_CONF" "$KEPT_CONF"
+sudo cp "$SRC" "$ACTIVE_CONF"
+
+# Refused, by the test of the whole configuration or by the reload, the file goes back: left there, it
+# would move the traffic at the next reload or boot, to a slot nobody keeps running. Their words are shown
+# only then: on a closed pipe they would end the command, and the switch with it (sudo starts a command
+# with SIGPIPE at its default, whatever the caller ignores).
+if ! WORDS="$({ sudo nginx -t && sudo systemctl reload nginx; } 2>&1)"; then
+  sudo cp "$KEPT_CONF" "$ACTIVE_CONF"
+  echo "$WORDS" >&2 || true
+  echo "Error: Nginx did not take the change to $TARGET_SLOT; its file is back as it was." >&2 || true
+  exit 1
+fi
 printf '%s\n' "$TARGET_SLOT" > "$APP_ROOT/runtime/active-slot"
 # The switch is made: a terminal closed meanwhile does not turn it into a failure.
 echo "Nginx → $TARGET_SLOT" || true
