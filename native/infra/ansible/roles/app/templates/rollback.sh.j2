@@ -69,7 +69,7 @@ fi
 # on the same database.
 trap '' INT TERM HUP PIPE
 
-"$SCRIPTS_DIR/switch-nginx.sh" "$PREVIOUS_SLOT"
+"$SCRIPTS_DIR/switch-nginx.sh" "$PREVIOUS_SLOT" || give_up "Nginx did not take the change."
 
 # The slot now serving was started with the configuration it had before the last switch, so the
 # files on disk are no longer what is live. Without the stamp, `deploy.sh --config-only` finds them
@@ -80,9 +80,10 @@ printf '%s | rollback | slot=%s\n' "$(date -Iseconds)" "$PREVIOUS_SLOT" \
   >> "$RUNTIME_DIR/deploy-history.log"
 
 # As deploy.sh leaves it: one slot enabled, the serving one, and never a moment without one. Before the
-# drain, so that a reboot during it starts the serving slot alone.
-if sudo systemctl enable "$PREVIOUS_SERVICE"; then
-  sudo systemctl disable "$CURRENT_SERVICE" \
+# drain, so that a reboot during it starts the serving slot alone. Their words are dropped: sudo starts a
+# command with SIGPIPE at its default, so on a closed pipe the first word ends it, as if it had failed.
+if sudo systemctl enable "$PREVIOUS_SERVICE" >/dev/null 2>&1; then
+  sudo systemctl disable "$CURRENT_SERVICE" >/dev/null 2>&1 \
     || echo "Warning: $CURRENT_SERVICE is still enabled; a reboot would start both slots." >&2 || true
 else
   echo "Warning: $PREVIOUS_SERVICE serves but is not enabled; a reboot would start $CURRENT_SERVICE." >&2 || true

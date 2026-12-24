@@ -407,7 +407,10 @@ fi
 trap '' INT TERM HUP PIPE
 
 # ── Switch Nginx ──────────────────────────────────────────────────────────────
-"$SCRIPTS_DIR/switch-nginx.sh" "$TARGET_SLOT"
+if ! "$SCRIPTS_DIR/switch-nginx.sh" "$TARGET_SLOT"; then
+  stop_target_slot
+  exit 1
+fi
 
 # The serving process now has this configuration: what --config-only compares with.
 echo "$STARTED_WITH" > "$CONFIG_STAMP"
