@@ -43,14 +43,16 @@ fi
 
 # Until Nginx moves, giving up leaves the host as it was found: a slot this run started is stopped.
 STARTED_HERE=false
+# The message comes last: a closed terminal or pipe refuses it, and the slot is stopped by then.
 give_up() {
-  echo "Error: $1 Nginx still serves $CURRENT_SLOT." >&2
+  trap '' INT TERM HUP PIPE
   if [ "$STARTED_HERE" = true ]; then
     sudo systemctl stop "$PREVIOUS_SERVICE" || true
   fi
+  echo "Error: $1 Nginx still serves $CURRENT_SLOT." >&2
   exit 1
 }
-trap 'give_up "interrupted."' INT TERM
+trap 'give_up "interrupted."' INT TERM HUP PIPE
 
 if ! systemctl is-active --quiet "$PREVIOUS_SERVICE"; then
   echo "Starting $PREVIOUS_SERVICE..."
@@ -62,7 +64,10 @@ fi
   "{{ app_health_max_attempts }}" "{{ app_health_interval_seconds }}" "$HEALTH_PATH" \
   || give_up "$PREVIOUS_SERVICE never answered $HEALTH_PATH on port $PREVIOUS_PORT."
 
-trap - INT TERM
+# From here the traffic moves, and the run ends what it began. Ctrl-C, a closed terminal and a closed
+# pipe are ignored, by the commands it calls too: ended half-way, it would leave both slots running
+# on the same database.
+trap '' INT TERM HUP PIPE
 
 "$SCRIPTS_DIR/switch-nginx.sh" "$PREVIOUS_SLOT"
 
@@ -74,13 +79,17 @@ rm -f "$RUNTIME_DIR/config-live.sha256"
 printf '%s | rollback | slot=%s\n' "$(date -Iseconds)" "$PREVIOUS_SLOT" \
   >> "$RUNTIME_DIR/deploy-history.log"
 
-# As deploy.sh leaves it: one slot enabled, the serving one, and never a moment without it.
-sudo systemctl enable "$PREVIOUS_SERVICE" \
-  || echo "Warning: $PREVIOUS_SERVICE serves but is not enabled; a reboot would not start it." >&2
+# As deploy.sh leaves it: one slot enabled, the serving one, and never a moment without one. Before the
+# drain, so that a reboot during it starts the serving slot alone.
+if sudo systemctl enable "$PREVIOUS_SERVICE"; then
+  sudo systemctl disable "$CURRENT_SERVICE" \
+    || echo "Warning: $CURRENT_SERVICE is still enabled; a reboot would start both slots." >&2 || true
+else
+  echo "Warning: $PREVIOUS_SERVICE serves but is not enabled; a reboot would start $CURRENT_SERVICE." >&2 || true
+fi
 
-echo "Draining $CURRENT_SLOT (${DRAIN_SECONDS}s)..."
+echo "Draining $CURRENT_SLOT (${DRAIN_SECONDS}s), then stopping it. This goes on to the end even if interrupted." || true
 sleep "$DRAIN_SECONDS"
 sudo systemctl stop "$CURRENT_SERVICE"
-sudo systemctl disable "$CURRENT_SERVICE"
 
 echo "✓ Rollback complete — $PREVIOUS_SLOT is live, $CURRENT_SLOT is stopped"

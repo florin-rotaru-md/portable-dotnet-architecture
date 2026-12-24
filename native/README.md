@@ -110,7 +110,8 @@ On the app VM, later deploys can use `sudo -u devops /opt/apps/<app>/scripts/dep
 the same build under its previous override after a configuration change. It does not undo schema
 changes, and it clears the fingerprint, so the next run of the app role applies the inventory's
 configuration again. It moves the traffic only once that slot answers the health check, then drains
-and stops the slot it replaces and leaves the serving one alone enabled at boot. Use
+and stops the slot it replaces and leaves the serving one alone enabled at boot. Once the traffic has
+moved, `deploy.sh` and `rollback.sh` run to the end, even after Ctrl-C or a closed terminal. Use
 the [release and rollback acceptance checks](../../platform/docs/OPERATIONS.md#release).
 
 ### Repository access

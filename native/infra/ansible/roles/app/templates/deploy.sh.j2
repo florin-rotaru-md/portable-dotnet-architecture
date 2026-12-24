@@ -191,7 +191,7 @@ if entry.get("@x"):
 # the evidence readable and the connection budget intact; the files stay, so a re-run picks up
 # where this one stopped.
 stop_target_slot() {
-  echo "Stopping ${TARGET_SERVICE} — nginx still serves ${CURRENT_SLOT}, so the idle slot must not crash-loop." >&2
+  echo "Stopping ${TARGET_SERVICE} — nginx still serves ${CURRENT_SLOT}, so the idle slot must not crash-loop." >&2 || true
   sudo systemctl stop "$TARGET_SERVICE" >/dev/null 2>&1 || true
 }
 
@@ -389,7 +389,7 @@ sudo systemctl start "$TARGET_SERVICE"
 # Armed only now: before the start there is no service of ours to stop, and after the nginx switch
 # the target slot is the one serving. Ctrl-C during the health check counts — that is how a slot
 # was left restarting seventy times.
-trap 'echo; stop_target_slot; exit 130' INT TERM
+trap 'trap "" INT TERM HUP PIPE; stop_target_slot || true; exit 130' INT TERM HUP PIPE
 
 if ! sudo systemctl is-active --quiet "$TARGET_SERVICE"; then
   echo "Error: ${TARGET_SERVICE} did not become active after start." >&2
@@ -402,7 +402,9 @@ if ! "$SCRIPTS_DIR/health-check.sh" "http://127.0.0.1:${TARGET_PORT}" "$HEALTH_M
   fail_target_slot
 fi
 
-trap - INT TERM
+# From here the traffic moves, and the run ends what it began, as rollback.sh does: Ctrl-C, a closed
+# terminal and a closed pipe are ignored, by the commands it calls too.
+trap '' INT TERM HUP PIPE
 
 # ── Switch Nginx ──────────────────────────────────────────────────────────────
 "$SCRIPTS_DIR/switch-nginx.sh" "$TARGET_SLOT"
@@ -417,15 +419,19 @@ echo "$STARTED_WITH" > "$CONFIG_STAMP"
 # different builds, draining the same queues and doubling the connection footprint against a pool
 # the blue/green overlap already strains. Nothing failed; it just quietly ran twice.
 #
-# Enable after the switch, disable after the stop: at no point is the serving slot the disabled one,
-# so a reboot in the middle of a deploy brings back something that works.
-sudo systemctl enable "$TARGET_SERVICE" >/dev/null 2>&1 || true
+# Both after the switch and before the drain: at no point is the serving slot the disabled one, and a
+# reboot during the drain starts it alone. The old slot stays enabled only if the new one could not be.
+if sudo systemctl enable "$TARGET_SERVICE" >/dev/null 2>&1; then
+  sudo systemctl disable "$OLD_SERVICE" >/dev/null 2>&1 \
+    || echo "Warning: $OLD_SERVICE is still enabled; a reboot would start both slots." >&2 || true
+else
+  echo "Warning: $TARGET_SERVICE serves but is not enabled; a reboot would start $OLD_SERVICE." >&2 || true
+fi
 
 # ── Drain & stop old slot ─────────────────────────────────────────────────────
-echo "Draining old slot (${DRAIN_SECONDS}s)..."
+echo "Draining old slot (${DRAIN_SECONDS}s), then stopping it. This goes on to the end even if interrupted." || true
 sleep "$DRAIN_SECONDS"
 sudo systemctl stop "$OLD_SERVICE"
-sudo systemctl disable "$OLD_SERVICE" >/dev/null 2>&1 || true
 
 # ── Log ───────────────────────────────────────────────────────────────────────
 if [ "$CONFIG_ONLY" = true ]; then
