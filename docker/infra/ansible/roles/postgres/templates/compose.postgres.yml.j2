@@ -44,6 +44,10 @@ services:
       - pg_stat_statements.track=top
       - -c
       - log_min_duration_statement={{ postgres_log_min_duration_statement | default('1000', true) }}
+      # Without what a statement was given: a search's words are a person's name
+      # or phone. By default they are logged whole.
+      - -c
+      - log_parameter_max_length=0
       - -c
       - log_lock_waits=on
       - -c
