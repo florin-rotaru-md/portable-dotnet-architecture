@@ -12,7 +12,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-for f in cluster-health.sh backup-verify.sh pve-config-backup.sh pg-offsite.sh offsite-sync.sh node-return.sh restore-drill.sh create-vms.sh infra-report.sh infra-check-output.sh infra-report-payload.py infra-host-metrics.py backup-retention.py; do
+for f in cluster-health.sh backup-verify.sh pve-config-backup.sh pg-offsite.sh offsite-sync.sh educa-files-layout.sh educa-files-offsite.sh educa-files-restore.sh node-return.sh restore-drill.sh create-vms.sh infra-report.sh infra-check-output.sh infra-report-payload.py infra-host-metrics.py backup-retention.py; do
     target=${f%.sh}
     install -m 755 "$f" "/usr/local/sbin/$target"
 done
@@ -61,8 +61,13 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 # morning that it kept up.
 * * * * * root /usr/local/sbin/pg-offsite >> /var/log/pg-offsite.log 2>&1
 
-# 05:00 VM images and host-config archives to Digi, with their offsite retention.
+# 05:00 Educa's private files, VM images and host-config archives to Digi, with their offsite retention.
 0 5 * * * root /usr/local/sbin/infra-report offsite-sync >/dev/null
+
+# Every 15 minutes: the list of what Educa erased, to Digi. A restored database is erased again by it, so
+# the copy must not be a day behind the bucket on the day both are lost. It acts only on the node running
+# 1022 and is not wrapped in infra-report, for pg-offsite's reasons; backup-verify proves it kept up.
+*/15 * * * * root umask 077; /usr/local/sbin/educa-files-offsite --erasures >> /var/log/educa-files-offsite.log 2>&1
 
 # The two nightly copy jobs are wrapped in infra-report rather than run bare: their failure
 # would otherwise travel only as stderr -> cron mail -> root, which the top of this file
@@ -85,7 +90,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 EOF
 
 cat > /etc/logrotate.d/pg-offsite << 'EOF'
-/var/log/pg-offsite.log {
+/var/log/pg-offsite.log /var/log/educa-files-offsite.log {
     weekly
     rotate 8
     compress
@@ -120,12 +125,14 @@ command -v sensors >/dev/null 2>&1 ||
 if ! command -v rclone >/dev/null 2>&1; then
     echo "Offsite: WARNING — rclone is not installed, so pg-offsite and offsite-sync upload nothing."
     echo "  Install/configure it per proxmox-lab/RECOVERY.md#digi-storage-and-rclone, then rerun this installer."
-elif ! rclone listremotes 2>/dev/null | grep -qx 'digi-crypt:'; then
+elif ! grep -qx 'digi-crypt:' <<< "$(rclone listremotes 2>/dev/null)"; then
     echo "Offsite: WARNING — 'digi-crypt:' is missing; both upload jobs fail until the encrypted remote passes the documented acceptance check."
+elif ! grep -qx 'r2-educa:' <<< "$(rclone listremotes 2>/dev/null)"; then
+    echo "Offsite: WARNING — 'r2-educa:' is missing, so Educa's private files have no copy and offsite-sync fails until proxmox-lab/RECOVERY.md#educas-private-files is done."
 fi
 echo
 
-echo "Installed to /usr/local/sbin: cluster-health backup-verify pve-config-backup pg-offsite offsite-sync node-return restore-drill create-vms infra-report"
-echo "Scheduled via /etc/cron.d/pve-helper-scripts (config backup 02:40, Postgres offsite every minute, images + config offsite 05:00, health 07:07, backup check 07:30)"
+echo "Installed to /usr/local/sbin: cluster-health backup-verify pve-config-backup pg-offsite offsite-sync educa-files-offsite educa-files-restore node-return restore-drill create-vms infra-report"
+echo "Scheduled via /etc/cron.d/pve-helper-scripts (config backup 02:40, Postgres offsite every minute, Educa's list of erasures every 15 minutes, Educa's files + images + config offsite 05:00, health 07:07, backup check 07:30)"
 echo "NOTE: that cron file is rewritten wholesale on every run — put operator additions in a separate /etc/cron.d/ file, not in this one."
-echo "Not scheduled on purpose: node-return, restore-drill and create-vms are attended operations."
+echo "Not scheduled on purpose: node-return, restore-drill, educa-files-restore and create-vms are attended operations."

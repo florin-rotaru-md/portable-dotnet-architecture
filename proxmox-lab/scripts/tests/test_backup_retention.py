@@ -1,4 +1,6 @@
 """Run with python3 -B -m unittest discover -s tests. No host tools are executed."""
+import calendar
+import contextlib
 import importlib.util
 import io
 import json
@@ -73,6 +75,68 @@ class RetentionTests(unittest.TestCase):
         name, hours = retention.newest_age(["pve-config-pve1-20260913-024001.tar.gz",
                                             "pve-config-pve2-20260913-114001.tar.gz"], "stamped", "pve-config-pve1-", now)
         self.assertEqual(("pve-config-pve1-20260913-024001.tar.gz", 9.3), (name, round(hours, 1)))
+
+
+class OldestCopyTests(unittest.TestCase):
+    NOW = time.mktime(time.strptime("20260913-120000", "%Y%m%d-%H%M%S"))
+
+    def test_a_copy_is_as_old_as_its_name_says_whenever_it_was_uploaded(self):
+        uploaded = "2026-09-13 05:00:00"
+        for path, days in (("vzdump/vzdump-qemu-1022-2026_01_01-04_15_00.vma.zst", 255), ("postgres/logical/globals_20260913-001501.sql.gz", 0),
+                           ("config/pve1/pve-config-pve1-20260913-024001.tar.gz", 0), ("educa/removed/20260301-050000/documents/u/01/02.pdf", 196)):
+            found, age = retention.oldest_age([f"{uploaded};{path}"], self.NOW)
+            self.assertEqual((path, days), (found, int(age)))
+        _, age = retention.oldest_age([f"{uploaded};postgres/base/20260906T120000Z/base.tar.zst"], calendar.timegm((2026, 9, 13, 12, 0, 0)))
+        self.assertEqual(7, age)
+
+    def test_a_name_without_a_date_is_as_old_as_its_file(self):
+        for modified in ("2026-09-12 12:00:00", "2026-09-12 12:00:00.123456", str(int(self.NOW - 86400)), f"{self.NOW - 86400:.10f}"):
+            _, age = retention.oldest_age([f"{modified};postgres/wal/000000010000000000000010.zst"], self.NOW)
+            self.assertEqual(1, round(age, 3))
+        _, age = retention.oldest_age(["2026-09-12 12:00:00;a/20269999-999999.bin"], self.NOW)
+        self.assertEqual(1, age)
+
+    def test_the_oldest_of_all_is_told_and_nothing_is_told_of_nothing(self):
+        lines = ["2026-09-13 05:00:00;b_20260901-000000.dump", "2026-09-13 05:00:00;a;b_20260801-000000.dump", "2026-09-10 05:00:00;c"]
+        self.assertEqual("a;b_20260801-000000.dump", retention.oldest_age(lines, self.NOW)[0])
+        out = io.StringIO()
+        self.assertEqual((0, ""), (retention.main(["x", "oldest-age"], stdin=io.StringIO("\n"), stdout=out, now=self.NOW), out.getvalue()))
+        self.assertEqual(0, retention.main(["x", "oldest-age"], stdin=io.StringIO("\n".join(lines)), stdout=out, now=self.NOW))
+        self.assertEqual("a;b_20260801-000000.dump\t43.5\n", out.getvalue())
+
+
+class RestorePlanTests(unittest.TestCase):
+    def plan(self, *named, there=(), files=(), removed=()):
+        return list(retention.restore_plan("educa", named, there, files, removed))
+
+    def test_each_file_the_database_names_is_found_once(self):
+        self.assertEqual(
+            [("there", "a"), ("files", "b"), ("removed/20260902-050000", "c"), ("nowhere", "d")],
+            self.plan("educa/a\t1\tx", "educa/b\t2\t-", "educa/c\t-\t-", "educa/d\t4\tx",
+                      there=["1;a"], files=["1;a", "2;b", "9;not named"],
+                      removed=["3;20260901-050000/c", "3;20260902-050000/c", "4;20260902-050000/not named"]))
+
+    def test_a_file_of_another_size_is_not_the_one_the_database_names(self):
+        self.assertEqual([("files", "a"), ("removed/20260901-050000", "b"), ("nowhere", "c")],
+                         self.plan("educa/a\t5\t-", "educa/b\t5\t-", "educa/c\t5\t-", there=["0;a", "4;b"], files=["5;a", "4;b", "4;c"],
+                                   removed=["5;20260901-050000/b", "4;20260902-050000/b"]))
+
+    def test_a_file_that_is_no_such_list_restores_nothing(self):
+        for line in ("educa/a", "educa/a 1 x", "other/a\t1\tx", "educa/a\tone\tx", "<html>"):
+            with self.assertRaises(ValueError):
+                self.plan(line)
+
+    def test_the_command_reads_its_four_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [os.path.join(directory, name) for name in ("list", "there", "files", "removed")]
+            for path, content in zip(paths, ("educa/a\t1\tx\neduca/b\t2\tx\n", "", "1;a\n", "")):
+                with open(path, "w", encoding="utf-8", newline="\n") as file:
+                    file.write(content)
+            out = io.StringIO()
+            self.assertEqual(0, retention.main(["x", "restore-plan", "educa", *paths], stdout=out))
+            self.assertEqual("files\ta\nnowhere\tb\n", out.getvalue())
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(1, retention.main(["x", "restore-plan", "other", *paths], stdout=out))
 
 
 class CliTests(unittest.TestCase):

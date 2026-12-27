@@ -4,9 +4,12 @@
 # Every tier ends on Digi Storage (portable-dotnet-architecture/proxmox-lab/RECOVERY.md), so most questions are
 # asked of Digi rather than of the staging a tier passes through: the newest WAL file Postgres archived
 # is offsite, the newest weekly base is younger than 8 days, the newest complete logical-dump run is
-# offsite, every VM has an image younger than a quarter, and every node's host-config archive is from
-# last night. Two questions go to the source, because Digi cannot answer them: is the archiver on 1022
-# failing, and is its spool being drained.
+# offsite, every VM has an image younger than a quarter, every node's host-config archive is from
+# last night, and Educa's private files and its list of erasures are all there. Two questions go to the
+# source, because Digi cannot answer them: is the archiver on 1022 failing, and is its spool being drained.
+#
+# The last question is the opposite one: is anything kept for too long? What Educa erased may stay in an
+# encrypted copy for 256 days (the Studio agreement, art. 11.5), so no copy, here or on Digi, may be older.
 #
 # Runs on both nodes (cron 07:30, wrapped in infra-report); each run checks the whole estate, so a node
 # that is down leaves the other one answering.
@@ -36,10 +39,19 @@ CONFIG_MAX_AGE_H=30                     # 02:40 archive, 05:00 upload
 SPOOL_MAX_AGE_MIN=15                    # pg-offsite drains the spool every minute
 WAL_UPLOAD_WAIT_S=${WAL_UPLOAD_WAIT_S:-150}     # two pg-offsite cycles plus an upload, before "not on Digi" is said
 WAL_UPLOAD_POLL_S=${WAL_UPLOAD_POLL_S:-15}
+EDUCA_MAX_AGE_H=25                      # nightly copy of the private files: at 07:30 one missed at 05:00 is 26.5 h old
+COPY_WARN_AGE_D=224                     # a copy this old still has 32 days in which to be replaced or deleted
+COPY_MAX_AGE_D=256                      # Studio:BackupErasureDays (platform/docs/educa/OPERATIONS.md#studio-departure)
+LOCAL_COPIES="/var/lib/vz/dump /var/lib/vz/postgres /var/backups/pve-config"
 LOGICAL_MAX_AGE_H=26                    # nightly logical dump
 LOGICAL_UPLOAD_GRACE_H=1                # a run younger than this may not have been pulled yet
 PG_SHRINK_FLOOR_BYTES=65536             # a dump under half its predecessor warns, once that predecessor is past this
-RETENTION=${BACKUP_RETENTION:-$(dirname "$(readlink -f "$0")")/backup-retention.py}
+HERE=$(dirname "$(readlink -f "$0")")
+RETENTION=${BACKUP_RETENTION:-$HERE/backup-retention.py}
+layout=$HERE/educa-files-layout
+[ -r "$layout" ] || layout=$layout.sh
+# shellcheck source=educa-files-layout.sh
+. "$layout" || exit 2
 
 QUIET=0
 [ "${1:-}" = "--quiet" ] && QUIET=1
@@ -70,7 +82,7 @@ CHECK_ID=offsite CHECK_CATEGORY=backups
 OFFSITE=0
 if ! have rclone; then
     fail "offsite: rclone is not installed; see RECOVERY.md#digi-storage-and-rclone"
-elif ! rclone listremotes 2>/dev/null | grep -qx "$REMOTE"; then
+elif ! grep -qx "$REMOTE" <<< "$(rclone listremotes 2>/dev/null)"; then
     fail "offsite: rclone remote '$REMOTE' is missing; see RECOVERY.md#digi-storage-and-rclone"
 elif ! have python3 || [ ! -r "$RETENTION" ]; then
     fail "offsite: $RETENTION is missing, so ages on Digi cannot be read — re-run install-scripts.sh"
@@ -131,7 +143,7 @@ CHECK_ID=pg-wal-offsite CHECK_CATEGORY=backups
 # once a day, a lost toss sat on the dashboard as a [WARN] until the next morning. So the file is given
 # the time two upload cycles take before anything is said about it. Still absent after that is a real
 # delay, and the verdicts are the old ones: a warning inside the spool's drain window, a failure past it.
-wal_on_digi() { rcl lsf --files-only "${REMOTE}postgres/wal" --include "$1.zst" 2>/dev/null | grep -qx "$1.zst"; }
+wal_on_digi() { grep -qx "$1.zst" <<< "$(rcl lsf --files-only "${REMOTE}postgres/wal" --include "$1.zst" 2>/dev/null)"; }
 if [ "$OFFSITE" = 1 ] && [ -n "${A_LAST:-}" ]; then
     WAL_T0=$SECONDS
     WAL_FOUND=0
@@ -241,8 +253,8 @@ else
 
     CHECK_ID=pg-dump-offsite
     if [ "$OFFSITE" = 1 ] && [ "$PG_COMPLETE" = 1 ]; then
-        if rcl lsf --files-only "${REMOTE}postgres/logical" --include "globals_$PG_STAMP.sql.gz" 2>/dev/null \
-            | grep -qx "globals_$PG_STAMP.sql.gz"; then
+        if grep -qx "globals_$PG_STAMP.sql.gz" \
+            <<< "$(rcl lsf --files-only "${REMOTE}postgres/logical" --include "globals_$PG_STAMP.sql.gz" 2>/dev/null)"; then
             ok "pg-dump-offsite: run $PG_STAMP is on Digi"
         elif [ "$PG_AGE_H" -lt "$LOGICAL_UPLOAD_GRACE_H" ]; then
             warn "pg-dump-offsite: run $PG_STAMP is not on Digi yet (${PG_AGE_H}h old)"
@@ -290,6 +302,85 @@ if [ "$OFFSITE" = 1 ]; then
         fi
     done
 fi
+
+# Educa's private files and its list of erasures (educa-files-offsite)
+# Both ends are listed again here: a run that ended says what it saw, not what the bucket held.
+if [ "$OFFSITE" = 1 ] && ! grep -qx "${EDUCA_BUCKET%%:*}:" <<< "$(rclone listremotes 2>/dev/null)"; then
+    CHECK_ID=educa-files CHECK_CATEGORY=backups
+    fail "educa-files: rclone remote '${EDUCA_BUCKET%%:*}:' is missing on this node; see RECOVERY.md#educas-private-files"
+elif [ "$OFFSITE" = 1 ]; then
+    TMP=$(mktemp -d)
+    trap 'rm -rf "$TMP"' EXIT
+
+    CHECK_ID=educa-files CHECK_CATEGORY=backups
+    read -r E_STAMP E_COUNT E_BYTES <<< "$(rcl cat "$EDUCA_COPY/last-complete-run" 2>/dev/null)"
+    E_RUN=$(date -d "${E_STAMP:0:8} ${E_STAMP:9:2}:${E_STAMP:11:2}:${E_STAMP:13:2}" +%s 2>/dev/null)
+    if [ -z "${E_STAMP:-}" ] || [ -z "$E_RUN" ]; then
+        fail "educa-files: no copy of Educa's private files was ever completed; on the node running 1022: educa-files-offsite"
+    else
+        E_AGE_S=$(( $(date +%s) - E_RUN ))
+        # What the bucket held when that run began, all of which has to be in the copy, at its size.
+        if ! files "$EDUCA_BUCKET" "${EDUCA_PRIVATE[@]}" --use-server-modtime --min-age "$((E_AGE_S + 60))s" > "$TMP/bucket" 2>/dev/null; then
+            fail "educa-files: cannot list $EDUCA_BUCKET, so what the copy lacks is UNKNOWN"
+        elif ! files "$EDUCA_COPY/files" > "$TMP/copy" 2>/dev/null; then
+            fail "educa-files: cannot list $EDUCA_COPY/files"
+        elif [ "$E_AGE_S" -gt $((EDUCA_MAX_AGE_H * 3600)) ]; then
+            fail "educa-files: the copy was last completed $((E_AGE_S / 3600))h ago ($E_STAMP) — offsite-sync's report of last night says why"
+        elif E_LACKS=$(comm -23 "$TMP/bucket" "$TMP/copy" | wc -l) && [ "$E_LACKS" -gt 0 ]; then
+            fail "educa-files: $E_LACKS file(s) the bucket held at $E_STAMP are not in the copy, or not at their size; on the node running 1022: educa-files-offsite"
+        elif [ "$(wc -l < "$TMP/copy")" -ne "${E_COUNT:-0}" ]; then
+            fail "educa-files: the run of $E_STAMP left ${E_COUNT:-0} file(s) in the copy and it holds $(wc -l < "$TMP/copy") — a later run did not reach its end; on the node running 1022: educa-files-offsite"
+        else
+            ok "educa-files: $E_COUNT file(s), ${E_BYTES:-0} bytes, on Digi, as the bucket held them $((E_AGE_S / 3600))h ago"
+        fi
+    fi
+
+    CHECK_ID=educa-erasures CHECK_CATEGORY=backups
+    if ! files "$EDUCA_BUCKET/documents" "${EDUCA_ERASURES[@]}" --use-server-modtime --min-age 1h > "$TMP/bucket" 2>/dev/null \
+        || ! files "$EDUCA_COPY/erasures" > "$TMP/copy" 2>/dev/null; then
+        fail "educa-erasures: cannot list the list of erasures in the bucket or on Digi"
+    elif E_LACKS=$(comm -23 "$TMP/bucket" "$TMP/copy" | wc -l) && [ "$E_LACKS" -gt 0 ]; then
+        fail "educa-erasures: $E_LACKS line(s) of the list of erasures, written over an hour ago, are not on Digi; on the node running 1022: educa-files-offsite --erasures, and /var/log/educa-files-offsite.log"
+    else
+        ok "educa-erasures: the list of erasures is on Digi, $(wc -l < "$TMP/copy") line(s)"
+    fi
+fi
+
+# The oldest copy, on Digi and here
+CHECK_ID=copy-age CHECK_CATEGORY=backups
+# The files Educa still has are as old as they are, and the list of erasures expires by itself; every other object is a
+# copy of a moment, and what was erased since is in it. A copy nobody planned — an image left behind by a guest that
+# moved, a snapshot, a dump taken by hand into one of these directories — is what this is here to find.
+copy_age() {   # <where>, with "<modified>;<path>" lines on stdin
+    local oldest days
+    oldest=$(python3 "$RETENTION" oldest-age)
+    days=${oldest##*$'\t'}
+    days=${days%.*}
+    if [ -z "$oldest" ]; then
+        ok "copy-age: no copy $1"
+    elif [ "$days" -ge "$COPY_MAX_AGE_D" ]; then
+        fail "copy-age: ${oldest%%$'\t'*} $1 is $days days old; what Educa erased over $COPY_MAX_AGE_D days ago is still in it, which the Studio agreement (art. 11.5) promises it is not — delete it; for a VM image run the image job first"
+    elif [ "$days" -ge "$COPY_WARN_AGE_D" ]; then
+        warn "copy-age: ${oldest%%$'\t'*} $1 is $days days old and has to be gone before $COPY_MAX_AGE_D — for a VM image run the image job, then offsite-sync; anything else, delete it"
+    else
+        ok "copy-age: the oldest copy $1 is ${oldest%%$'\t'*}, $days day(s) old"
+    fi
+}
+if [ "$OFFSITE" = 1 ]; then
+    if COPIES=$(rcl lsf -R --files-only --format tp --separator ';' --exclude "/${EDUCA_COPY#*:}/**" "$REMOTE" 2>/dev/null); then
+        # Of Educa's files only the removed ones are copies of a moment, each under its run's stamp. A listing of
+        # those that fails is told by the nightly run, which deletes by it.
+        copy_age "on Digi" <<< "$COPIES
+$(rcl lsf --dirs-only "$EDUCA_COPY/removed" 2>/dev/null | sed 's#^\(.*\)/$#0;educa/removed/\1#')"
+    else
+        fail "copy-age: cannot list '$REMOTE', so the age of the oldest copy there is UNKNOWN"
+    fi
+fi
+# shellcheck disable=SC2086  # a list of directories
+COPIES=$(find $LOCAL_COPIES -type f -printf '%T@;%p\n' 2>/dev/null
+    zfs list -Hp -t snapshot -o creation,name 2>/dev/null | awk -F'\t' '$2 ~ /\/vm-[0-9]+-/ {print $1 ";" $2}')
+copy_age "on this node" <<< "$COPIES"
+copy_age "on 1022" <<< "$(printf '%s\n' "$PG_FILES" | awk -v dir="$PG_DIR" 'NF == 3 {print $1 ";" dir "/" $3}')"
 
 [ -z "${INFRA_CHECKS_FILE:-}" ] || printf '@complete\n' >> "$INFRA_CHECKS_FILE"
 exit "$RC"
