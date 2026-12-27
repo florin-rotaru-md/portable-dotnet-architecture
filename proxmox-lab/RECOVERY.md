@@ -549,8 +549,8 @@ PITR additionally requires a usable base older than the target and an unbroken W
 recovery isolated, set the explicit target and inspect whether replay reached it. The production
 source chain is active and offsite, but PITR recovery is not proved until that replay succeeds.
 
-After a restore of `educa_app`, and before either Educa slot starts, what was erased since the copy was made is erased
-again ([the Studio procedure](../../platform/docs/educa/OPERATIONS.md#studio-departure)).
+After a restore of `educa_app` and `educa_users`, and before either Educa slot starts, what was erased since the copy was
+made is erased again, the closed accounts included ([the procedure](../../platform/docs/educa/OPERATIONS.md#restored-copy)).
 
 ## Restore Educa's files
 
@@ -568,9 +568,8 @@ Run again, it goes on from where it stopped. It holds back the nightly copy of i
    educa-files-restore --erasures
    ```
 
-3. **The database**, if it was restored too, with both slots stopped: `erase-restored` until nothing is left, and the
-   rows that erase the closed accounts again ([the Studio procedure](../../platform/docs/educa/OPERATIONS.md#studio-departure)).
-   The slots stay stopped until the files are back.
+3. **The database**, if it was restored too, with both slots stopped: `erase-restored` until nothing is left ([the
+   procedure](../../platform/docs/educa/OPERATIONS.md#restored-copy)). The slots stay stopped until the files are back.
 4. **The list of files**, on the app VM, only now. For one file keep its line alone; its key ends in the file's uid. An
    onboarding document has its own name in its key, so the list is private:
 
