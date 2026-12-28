@@ -73,6 +73,11 @@ pg_stat_statements.track = top
 # application already accounts for, and then the log volume is the incident.
 log_min_duration_statement = {{ postgres_log_min_duration_statement | default('1000', true) }}
 
+# Without what a statement was given: a search's words are a person's name or
+# phone, and the log is kept apart from the rows an erasure reaches. By default
+# they are logged whole.
+log_parameter_max_length = 0
+
 # A wait longer than deadlock_timeout (1s) is contention, and it is the one
 # event that cannot be reconstructed afterwards from anything else.
 log_lock_waits = on

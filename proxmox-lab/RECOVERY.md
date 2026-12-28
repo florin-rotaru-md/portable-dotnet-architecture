@@ -18,11 +18,13 @@ Verification evidence on 2026-09-14:
 | Offsite helpers | Same helper chain and schedule on both nodes | Either node can service the current VM owner; daily verification passes |
 | VM image schedule | Enabled quarterly job for 1020-1023; one local and two Digi copies per VM | Periodic full-guest coverage is active |
 | Host config | Current pve1 and pve2 archives are on Digi | Hand-managed host configuration has encrypted offsite coverage |
+| Educa's private files | In the helpers, waiting for `r2-educa:` on both nodes ([setup](#educas-private-files)); copy and restore proved between a local bucket and an encrypted local directory | The scripts work; the copy on Digi and a restore from it remain to be proved |
 | Inventory/vault | Protected recovery copy outside the cluster confirmed during activation | Control-plane rebuild inputs are available independently |
 
 Single-disk pools rely on peer copies for disk loss. Replication also propagates corruption or
-deletion; it cannot replace an independent backup. Application objects stored outside PostgreSQL
-need provider-side retention and recovery appropriate to each application.
+deletion; it cannot replace an independent backup. Of the objects stored outside PostgreSQL, Educa's
+private files have [their own copy](#educas-private-files); every other object, Educa's public pictures
+among them, needs provider-side retention and recovery appropriate to its application.
 
 ## Digi Storage and rclone
 
@@ -212,6 +214,7 @@ Budget the remote before enabling scheduled uploads:
 + 30 days of logical dumps
 + WAL from the oldest retained base
 + 30 days of host configuration archives
++ Educa's private files, and what 192 days removed of them
 + one largest in-flight upload
 ```
 
@@ -261,11 +264,94 @@ Complete on **both** nodes before installing the schedules:
 )
 ```
 
-Expect `digi:` and `digi-crypt:` exactly in `listremotes`, successful listing, recorded
+Expect `digi:` and `digi-crypt:` in `listremotes` ([`r2-educa:`](#educas-private-files) is the only
+other remote a node keeps), successful listing, recorded
 allocated/free capacity, a byte-identical round trip and successful deletion. Confirm that the
 plaintext probe name and contents are absent when inspecting `digi:OperationalBackup`. Record
 rclone version, account allocation, configuration-file permissions and results without recording
 credentials.
+
+## Educa's private files
+
+The contracts, dossiers, archives and onboarding documents of Educa are objects of its private R2 bucket, in no
+database dump. `educa-files-offsite` copies them to `digi-crypt:educa` each night, inside `offsite-sync`, from the
+node running 1022. rclone encrypts names and contents on that node, before anything leaves it.
+
+| Under `digi-crypt:educa` | What it holds | Until |
+|---|---|---|
+| `files/` | The private files as the last run found them in the bucket | A run finds one gone from the bucket |
+| `removed/<stamp>/` | What the run of that moment found gone | 192 days, longer than two quarterly images live: their database may still name a file |
+| `erasures/` | The [list of erasures](../../platform/docs/educa/ARCHITECTURE.md#studio-erasure), copied every 15 minutes | 288 days after a line was last written, longer than the 257 for which the platform keeps it |
+| `last-complete-run` | The stamp, files and bytes of the last run that reached its end | The next one |
+
+- **A run that stops** is taken up by the next one: what arrived is not sent again. A key names one content for good,
+  so the name and the size say whether a file is there.
+- **A bucket emptied by mistake does not empty the copy.** When more than 64 files and more than half of them are gone,
+  a run adds what is new, removes nothing and fails, naming the owners that lost the most. If an erased space explains
+  it, run `educa-files-offsite --accept-removals`; if nothing does, [restore them](#restore-educas-files). With an
+  empty bucket no option removes anything. If it is rightly empty, move the copy yourself, and the 192 days delete it:
+  `rclone moveto digi-crypt:educa/files digi-crypt:educa/removed/$(date +%Y%m%d-%H%M%S)`.
+- **The list of erasures stands apart.** A line is added or written anew, never taken out because the bucket lost it,
+  and no restore of files touches it: what was erased stays erased, whichever database is restored.
+- **`backup-verify`** compares the bucket with the copy each morning, by name and size. It fails when the last whole
+  run is over 25 hours old, when a file that the bucket held then is missing, and when a line of the list written over
+  an hour ago is not on Digi. rclone's own words name files, so they stay on the node, in
+  `/var/log/educa-files-offsite.log`.
+
+The public pictures (`media/`) and the probes (`probes/`) are left out. Anything else that the bucket holds is copied,
+so a new kind of private file needs no change here.
+
+### The remote that reads the bucket
+
+In the Cloudflare dashboard make an R2 API token with **Object Read only**, on the bucket `educa-storage` alone, and
+keep it in the protected recovery store. The endpoint is the one Educa uses (`Cloudflare:R2:EndpointUrl`). On pve1, as
+root, append this section to `/root/.config/rclone/rclone.conf` with an editor, so the key stays out of the shell's
+history:
+
+```ini
+[r2-educa]
+type = s3
+provider = Cloudflare
+access_key_id = <R2_READ_ACCESS_KEY_ID>
+secret_access_key = <R2_READ_SECRET_ACCESS_KEY>
+endpoint = <R2_ENDPOINT>
+region = auto
+no_check_bucket = true
+```
+
+Prove that it reads, and that it only reads: the second command has to be refused.
+
+```bash
+rclone lsf --max-depth 1 r2-educa:educa-storage/educa
+echo refused | rclone rcat r2-educa:educa-storage/educa/probes/write-check.txt
+```
+
+Copy `rclone.conf` to pve2 as for [`digi-crypt`](#configure-digi-crypt-on-pve1), list the bucket there too, and renew
+the protected recovery copy of the file. Then [install the helpers](#2-install-the-same-helper-version-on-both-nodes)
+on both nodes and make the first copy by hand on the one running 1022, because it is the only long one:
+
+```bash
+rclone size r2-educa:educa-storage/educa
+educa-files-offsite
+backup-verify | grep -E 'educa|copy-age'
+```
+
+### The age of the oldest copy
+
+What is erased from Educa may stay in an encrypted copy for at most 256 days (the Studio agreement, art. 11.5;
+`Studio:BackupErasureDays`). `backup-verify` reads the age of every copy on Digi, in the node's dump, staging and
+configuration directories, among its guests' ZFS snapshots and in the dump directory of 1022. It names the oldest one,
+warns from 224 days and fails from 256. Two quarterly images reach 184 days; one missed quarter would take them past
+the term.
+
+| The oldest copy is | Do |
+|---|---|
+| An image under `digi-crypt:vzdump` | Run the image job (**Datacenter -> Backup -> Run now**), then `offsite-sync` on both nodes: the new image pushes the oldest out |
+| An image, snapshot or dump on a node or on 1022 | It was left behind or taken by hand: delete it once nothing needs it |
+| `educa/removed/<stamp>` | `educa-files-offsite` has failed for weeks, and its log says why |
+
+No check sees a copy kept anywhere else. Whoever takes one deletes it within the term. If the Digi account keeps what is
+deleted in a trash of its own, those days count too: they have to be at most 32.
 
 ## Backup provisioning and rebuild
 
@@ -296,8 +382,8 @@ Copy the reviewed `proxmox-lab/scripts` directory to each node and run as root f
 The installer replaces `/etc/cron.d/pve-helper-scripts`. Verify on **both** pve1 and pve2:
 
 ```bash
-command -v pg-offsite offsite-sync backup-verify pve-config-backup
-grep -E 'pg-offsite|offsite-sync|backup-verify|pve-config-backup' \
+command -v pg-offsite offsite-sync educa-files-offsite educa-files-restore backup-verify pve-config-backup
+grep -E 'pg-offsite|offsite-sync|educa-files-offsite|backup-verify|pve-config-backup' \
   /etc/cron.d/pve-helper-scripts
 ssh -o BatchMode=yes devops@192.168.0.22 \
   'sudo -n find /opt/postgres/backups -maxdepth 0 -type d -printf ok && sudo -n rsync --version >/dev/null'
@@ -388,9 +474,9 @@ Proxmox parser. Run the job once immediately from **Datacenter -> Backup -> Run 
 successful image for all four VMs. The job keeps one local image per VM; `offsite-sync` keeps the
 newest two per VM on Digi.
 
-### 6. Upload images and host configuration
+### 6. Upload images, host configuration and Educa's private files
 
-Run on pve1 and pve2 after the initial VM job completes:
+With [`r2-educa:`](#educas-private-files) on both nodes, run on pve1 and pve2 after the initial VM job completes:
 
 ```bash
 pve-config-backup
@@ -402,6 +488,7 @@ Then verify the remote inventory from either node:
 ```bash
 rclone lsf --recursive digi-crypt:vzdump
 rclone lsf --recursive digi-crypt:config
+rclone size digi-crypt:educa/files
 rclone size digi-crypt:
 ```
 
@@ -434,9 +521,11 @@ Target responsibilities in code:
 |---|---|
 | Native postgres role | Logical dumps/globals, WAL archive spool and base backup settings |
 | `pg-offsite` | WAL plus completed bases/dump runs from the node owning 1022 to encrypted remote |
-| `offsite-sync` | Node VM/config archives and remote retention |
+| `offsite-sync` | Educa's private files, node VM/config archives and remote retention |
+| `educa-files-offsite` | Educa's private bucket and its list of erasures, from the node owning 1022 |
+| `educa-files-restore` | The files a database names, back into the bucket; attended |
 | `pve-config-backup` | Hand-managed host configuration and custom scripts/units |
-| `backup-verify` | Freshness/completeness checks with explicit missing-tool/remote failures |
+| `backup-verify` | Freshness/completeness checks with explicit missing-tool/remote failures; the age of the oldest copy |
 
 Read the scripts/config for precise cadence, paths and retention; do not maintain a second schedule
 table. Keep source and installed versions aligned deliberately.
@@ -459,6 +548,54 @@ contain the keys used by `fiscal_app`; a newer ring retains old decryption keys,
 PITR additionally requires a usable base older than the target and an unbroken WAL chain. Keep
 recovery isolated, set the explicit target and inspect whether replay reached it. The production
 source chain is active and offsite, but PITR recovery is not proved until that replay succeeds.
+
+After a restore of `educa_app` and `educa_users`, and before either Educa slot starts, what was erased since the copy was
+made is erased again, the closed accounts included ([the procedure](../../platform/docs/educa/OPERATIONS.md#restored-copy)).
+
+## Restore Educa's files
+
+The database says what comes back, never the copy. `stored-files` writes the files that its rows name. What was erased
+has no such row, so it is on no list and stays where it is. `educa-files-restore` writes only what the bucket lacks,
+then reads every file of the list back and compares the number, the sizes and the SHA-256 sums that the database holds.
+Run again, it goes on from where it stopped. It holds back the nightly copy of its node, so run it on the one running
+1022.
+
+1. **The key that writes.** Make an R2 API token with **Object Read & Write** on `educa-storage` alone, and append a
+   `[r2-educa-restore]` section like the one of [`r2-educa`](#the-remote-that-reads-the-bucket), with this key.
+2. **The list of erasures**, before anything reads it. This adds the lines that the bucket lacks and replaces none:
+
+   ```bash
+   educa-files-restore --erasures
+   ```
+
+3. **The database**, if it was restored too, with both slots stopped: `erase-restored` until nothing is left ([the
+   procedure](../../platform/docs/educa/OPERATIONS.md#restored-copy)). The slots stay stopped until the files are back.
+4. **The list of files**, on the app VM, only now. For one file keep its line alone; its key ends in the file's uid. An
+   onboarding document has its own name in its key, so the list is private:
+
+   ```bash
+   app=api.educa.ro; slot=$(cat /opt/apps/$app/runtime/active-slot); list=$(sudo -u devops mktemp -d)/stored-files
+   cd /opt/apps/$app/slots/$slot && sudo -u devops env $(cat ../../env/common.env | xargs) \
+     dotnet Educa.Server.dll stored-files "$list"
+   ```
+
+5. **The files**, with the list moved to the node, first as a drill into a directory, then into the bucket:
+
+   ```bash
+   educa-files-restore /root/stored-files --to /var/tmp/educa-drill
+   educa-files-restore /root/stored-files
+   ```
+
+6. **The end.** Start the host, open one file of each kind from the console, then run `educa-files-offsite` and
+   `backup-verify`. Delete the lists, the files written beside them, the drill's directory, the token and its section.
+
+| Line | Meaning |
+|---|---|
+| `[ OK ] verify: …` | Every file looked for is there, with its size and its sum |
+| `[NOTE] left: …` | Files of the copy that no row names: erased, or stored after the database's copy was made. They stay out |
+| `[FAIL] removed: …` | A nightly run had already found these gone from the bucket. With a database restored from an older copy they were deleted since: leave them. With an up-to-date database they were lost: run it again with `--removed` |
+| `[FAIL] missing: …` | No copy has these, named in `<list>.missing`: they were stored after the last nightly run |
+| `[NOTE] unnamed: …` | For the whole list: files of the bucket, named in `<list>.unnamed`, that no row names. They were stored after the database's copy was made, or deleted while this ran. Nobody can open them and nothing erases them: once it is settled that nothing in them is needed, take a list with both slots stopped, and delete what it leaves unnamed (`rclone delete … --files-from`) |
 
 ## VM or node loss
 
@@ -513,7 +650,8 @@ remaining limitations. A completed drill requires:
 - Isolated guest boot, unique network identity and no accidental production sends.
 - DB ownership/extensions/migrations and app/users/DP recovery.
 - Fiscal counter comparison, decryption, same-number PDF reproduction and safe queue reconciliation.
-- Restored object access and expected public/private boundaries.
+- Restored object access and expected public/private boundaries; for Educa's private files, `educa-files-restore` from
+  Digi into a directory, with every sum equal.
 - Application/API/edge checks and verified notification delivery.
 
 Destructive failover/fencing drills need an explicit maintenance window and current recoverable

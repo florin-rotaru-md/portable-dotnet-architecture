@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# offsite-sync.sh — nightly on both nodes (05:00, wrapped in infra-report): upload this node's VM images
-# and host-config archives to Digi Storage and apply their offsite retention
-# (portable-dotnet-architecture/proxmox-lab/RECOVERY.md). Postgres travels on its own, every minute,
-# with pg-offsite.
+# offsite-sync.sh — nightly on both nodes (05:00, wrapped in infra-report): copy Educa's private files
+# (educa-files-offsite), upload this node's VM images and host-config archives to Digi Storage and apply
+# their offsite retention (portable-dotnet-architecture/proxmox-lab/RECOVERY.md). Postgres travels on its
+# own, every minute, with pg-offsite.
 #
 # Each node uploads what only it holds: vzdump writes a guest's image on the node running that guest,
 # and each node archives its own configuration. The image retention on Digi spans the whole estate, so
@@ -20,7 +20,8 @@ CONFIG=${OFFSITE_CONFIG_DIR:-/var/backups/pve-config}
 VZDUMP_KEEP=2                   # images per VM on Digi; the node keeps 1 (storage prune-backups)
 CONFIG_DAYS=30
 PRUNER_VMID=1022
-RETENTION=${BACKUP_RETENTION:-$(dirname "$(readlink -f "$0")")/backup-retention.py}
+HERE=$(dirname "$(readlink -f "$0")")
+RETENTION=${BACKUP_RETENTION:-$HERE/backup-retention.py}
 RCLONE_OPTS=(--retries 3 --low-level-retries 5 --stats 0 --log-level ERROR)
 HOST=$(hostname)
 RC=0
@@ -32,12 +33,18 @@ if ! command -v rclone > /dev/null; then
     fail "offsite: rclone is not installed; see RECOVERY.md#digi-storage-and-rclone"
     exit 1
 fi
-if ! rclone listremotes 2> /dev/null | grep -qx "$REMOTE"; then
+if ! grep -qx "$REMOTE" <<< "$(rclone listremotes 2> /dev/null)"; then
     fail "offsite: rclone remote '$REMOTE' is missing; see RECOVERY.md#digi-storage-and-rclone"
     exit 1
 fi
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+
+# ── Educa's private files ────────────────────────────────────────────────────
+# First: a night's files are few, and a quarter's images take the time they take.
+FILES=$HERE/educa-files-offsite
+[ -x "$FILES" ] || FILES=$FILES.sh
+"$FILES" || RC=1
 
 # ── VM images written on this node ───────────────────────────────────────────
 IMAGES=$(find "$DUMP" -maxdepth 1 -type f -name 'vzdump-qemu-*.vma.zst' 2> /dev/null | wc -l)
