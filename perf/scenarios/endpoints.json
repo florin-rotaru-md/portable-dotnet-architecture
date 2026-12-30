@@ -68,7 +68,7 @@
     "header": "CF-Connecting-IP",
     "cidrBase": "10.99",
     "note": [
-      "ClientIpMiddleware trusts CF-Connecting-IP and X-Forwarded-For from loopback and RFC1918",
+      "ClientIpMiddleware trusts CF-Connecting-IP, and no other header, from loopback and RFC1918",
       "sources. A drill runs from exactly such a source, so each VU can present its own client IP.",
       "Without this the whole load collapses into one rate-limit partition and the drill measures",
       "the rate limiter (RateLimiting:PublicRead, 240 req/min) instead of the connection pool — 4 req/s, which would",
