@@ -158,12 +158,30 @@ filesystem growth before creating production guests.
 
 ## Guests and native provisioning
 
-| VM | Address | RAM | Disk / storage | HA |
-|---|---|---|---|---|
-| 1020 control | .20 | 4 GB | 32 GB / apps | Manual recovery; manual start (`qm start 1020` before a deploy) |
-| 1021 app | .21 | 8 GB | 128 GB / apps | Yes |
-| 1022 postgres | .22 | 32 GB | 1024 GB / db | Yes |
-| 1023 monitoring | .23 | 8 GB | 320 GB / apps | Manual recovery; start at boot |
+| VM | Address | Cores | RAM | Disk / storage | HA |
+|---|---|---|---|---|---|
+| 1020 control | .20 | 2 | 4 GB | 32 GB / apps | Manual recovery; manual start (`qm start 1020` before a deploy) |
+| 1021 app | .21 | 12 | 16 GB | 128 GB / apps | Yes |
+| 1022 postgres | .22 | 8 | 32 GB | 1024 GB / db | Yes |
+| 1023 monitoring | .23 | 4 | 4 GB | 320 GB / apps | Manual recovery; start at boot |
+
+The app guest compiles every release next to the running applications and processes the pictures they
+receive, so it has the most cores, and memory to spare. The four guests add up to 56 GB, so that one
+64 GB node can hold them all after the other is lost: raise one only with that sum in view. Cores are
+shared and may add up to more than the node has; one guest's count must fit the smaller node, which
+has 20.
+
+To resize a guest, set the new values, read what is waiting, and restart it once in an announced
+window: cores and memory apply only at a full stop and start, not at a reboot from inside the guest.
+
+```bash
+qm set 1021 --cores 12 --memory 16384
+qm pending 1021
+qm reboot 1021
+```
+
+Change the table in [create-vms.sh](scripts/create-vms.sh) together with this one, then check the
+guest as after any [reboot](OPERATIONS.md#updates-and-firmware).
 
 Use [create-vms.sh](scripts/create-vms.sh) after reviewing its parameters and occupied IDs. It
 creates guests from the template; it is not a repair command for existing VMs. Verify addresses

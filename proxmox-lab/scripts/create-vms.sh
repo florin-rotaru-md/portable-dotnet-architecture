@@ -21,17 +21,14 @@ GATEWAY=192.168.0.1
 # VMID  NAME               STORAGE  CORES  RAM_MB  DISK(- = as cloned)  IP  BOOT(- = stays off)
 VMS="\
 1020  control-ubuntu     apps  2  4096   -     192.168.0.20  -
-1021  app-ubuntu         apps  8  8192   128G  192.168.0.21  order=2
+1021  app-ubuntu         apps  12 16384  128G  192.168.0.21  order=2
 1022  postgres-ubuntu    db    8  32768  1024G 192.168.0.22  order=1,up=60
-1023  monitoring-ubuntu  apps  4  8192   320G  192.168.0.23  order=3"
+1023  monitoring-ubuntu  apps  4  4096   320G  192.168.0.23  order=3"
 
-# 1023's 4 cores / 8192 MB are the machine's numbers, not the plan's. This table said
-# 2/4096 for weeks while the VM ran on twice both, and the header's sync rule did not
-# catch it: that rule keeps this file and portable-dotnet-architecture/proxmox-lab/BUILD.md#guests-and-native-provisioning identical, and they were — identically
-# wrong. Nothing compares either one to the hypervisor. The table is what a rebuild gets
-# (scripts/README.md, "rebuilding VMs after a disaster"), and the loop below prints
-# [ OK ] for whatever it reads, so a stale row hands Loki and Grafana half their CPU and
-# half their RAM and reports success. Diff it before you rebuild:
+# The table is what a rebuild gets, and the loop below prints [ OK ] for whatever it reads.
+# Nothing compares it with the hypervisor, and agreeing with BUILD.md proves only that the
+# two files agree: a stale row hands a guest the wrong CPU and RAM and reports success.
+# Change it together with the guest, and diff it before you rebuild:
 #     for id in 1020 1021 1022 1023; do qm config $id; done | egrep 'name|cores|memory'
 
 ok()      { printf '[ OK ] %s\n' "$1"; }
