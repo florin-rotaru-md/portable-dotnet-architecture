@@ -271,6 +271,9 @@ cloudflared runs with automatic update disabled. A reviewed version change plus 
 the connector; assess the interruption and verify externally afterwards. No incoming Internet port
 is needed when all public ingress uses the tunnel.
 
+Nginx hands a request's body to the app as it arrives (`proxy_request_buffering off`), so what a person
+uploads is never written to the host's disk on its way. Kestrel holds a slow sender to its own minimum rate.
+
 Every site writes one Nginx access log, `/var/log/nginx/access.log`, in the `path_only` format of the
 nginx role: the path of a request, never its query or its referrer, since a query can hold a
 credential. A path can hold one too, so the segment after each prefix of

@@ -13,6 +13,8 @@ server {
         proxy_set_header   X-Forwarded-Proto $scheme;
         proxy_set_header   CF-Connecting-IP  $http_cf_connecting_ip;
         proxy_set_header   Connection        "";
+        # A body goes to the app as it arrives. Buffered, one larger than a few KB is written to this disk first.
+        proxy_request_buffering off;
         proxy_connect_timeout 3s;
         proxy_send_timeout    60s;
         proxy_read_timeout    60s;
